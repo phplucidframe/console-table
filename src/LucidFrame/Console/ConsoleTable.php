@@ -38,6 +38,8 @@ class ConsoleTable
     protected $padding = 1;
     /** @var integer Table left margin */
     protected $indent = 0;
+    /** @var string Character encoding of the supplied cells */
+    private $encoding = 'UTF-8';
     /** @var integer */
     private $rowIndex = -1;
     /** @var array */
@@ -175,6 +177,41 @@ class ConsoleTable
     {
         $this->showBorder();
         $this->allBorders = true;
+
+        return $this;
+    }
+
+    /**
+     * Set the encoding of this table's cells without converting their contents.
+     * @param  string $encoding ASCII-compatible mbstring text encoding, defaults to UTF-8
+     * @return object LucidFrame\Console\ConsoleTable
+     * @throws \InvalidArgumentException
+     */
+    public function setEncoding($encoding)
+    {
+        // Reject non-text names before mbstring can emit a deprecation warning.
+        $name = is_string($encoding) ? strtoupper($encoding) : '';
+        $nonText = [
+            'HTML-ENTITIES', 'HTML', '7BIT', '8BIT', 'BINARY',
+            'BASE64', 'UUENCODE', 'X-UUENCODE', 'QUOTED-PRINTABLE', 'QPRINT',
+            'PASS', 'NONE', 'AUTO', 'UNKNOWN',
+        ];
+
+        // Borders and padding are written as literal ASCII bytes.
+        $markers = ' +-|' . PHP_EOL;
+        try {
+            // Unknown encodings produce a warning and false before PHP 8, a ValueError since PHP 8.
+            $valid = $name !== '' && strpos($name, "\0") === false && !in_array($name, $nonText, true)
+                && @mb_convert_encoding($markers, $encoding, 'UTF-8') === $markers;
+        } catch (\ValueError $e) {
+            $valid = false;
+        }
+        if (!$valid) {
+            throw new \InvalidArgumentException('Expected an ASCII-compatible mbstring text encoding.');
+        }
+
+        $this->encoding = in_array($name, ['UTF8', 'UTF-8'], true) ? 'UTF-8' : $encoding;
+        $this->columnWidths = [];
 
         return $this;
     }
@@ -391,7 +428,15 @@ class ConsoleTable
             $alignment = $this->columnAligns[$colIndex] ?? STR_PAD_RIGHT;
         }
 
-        $output .= $this->strPadUnicode($cell, $this->getVisualWidth($colIndex, $cell), $row ? ' ' : '-', $alignment); # cell content
+        $padString = $row ? ' ' : '-';
+        if ($this->encoding === 'UTF-8') {
+            $output .= $this->strPadUnicode($cell, $this->getVisualWidth($colIndex, $cell), $padString, $alignment);
+        } else {
+            // Pad the original bytes, including any ANSI sequences, without slicing the cell.
+            $width = mb_strwidth($this->clearTextFormatting($cell), $this->encoding);
+            $fill = str_repeat($padString, max(0, $this->columnWidths[$colIndex] - $width));
+            $output .= $alignment === STR_PAD_LEFT ? $fill . $cell : $cell . $fill;
+        }
         $output .= $padding; # right padding
         if ($colIndex === count($row) - 1 && $this->border) {
             $output .= $row ? '|' : '+';
@@ -425,10 +470,10 @@ class ConsoleTable
     }
 
     /**
-     * Calculate maximum width of each column
+     * Get the maximum emoji count in each UTF-8 column
      * @return array
      */
-    private function calculateColumnWidth()
+    private function getMaxEmojiCounts()
     {
         $maxEmojiCount = [];
 
@@ -448,12 +493,24 @@ class ConsoleTable
             }
         }
 
+        return $maxEmojiCount;
+    }
+
+    /**
+     * Calculate maximum width of each column
+     * @return array
+     */
+    private function calculateColumnWidth()
+    {
+        $maxEmojiCount = $this->encoding === 'UTF-8' ? $this->getMaxEmojiCounts() : [];
+
         foreach ($this->data as $row) {
             if (is_array($row)) {
                 foreach ($row as $x => $cell) {
                     $content = $this->clearTextFormatting($cell);
-                    $textLength = mb_strlen($content, 'UTF-8');
-                    $colWidth = $textLength + $maxEmojiCount[$x];
+                    $colWidth = $this->encoding === 'UTF-8'
+                        ? mb_strlen($content, 'UTF-8') + $maxEmojiCount[$x]
+                        : mb_strwidth($content, $this->encoding);
 
                     if (!isset($this->columnWidths[$x])) {
                         $this->columnWidths[$x] = $colWidth;
