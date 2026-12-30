@@ -230,6 +230,13 @@ Alternatively, you can use `addBorderLine()` for each row.
     -----------
     Total  48  
 
+## Cell encoding
+
+Tables default to UTF-8. For Shift-JIS input, call `$table->setEncoding('SJIS')` before rendering.
+Use the same ASCII-compatible mbstring text encoding for every cell in a table.
+For non-UTF-8 input, `mb_strwidth()` measures the visible text and padding is added to the original bytes.
+Borders and padding use ASCII, so encodings such as UTF-16 are unsupported.
+
 ## Test
 
 With PHPUnit, you can run this in your terminal.
